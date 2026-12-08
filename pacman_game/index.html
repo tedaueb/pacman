@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pac-Man</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: radial-gradient(circle at 50% 0%, #14142a 0%, #05050a 55%, #000 100%);
+      color: #ffe14a;
+      font-family: "Courier New", ui-monospace, monospace;
+    }
+    body {
+      display: flex;
+      justify-content: center;
+      padding: 18px 12px 28px;
+    }
+    .cabinet { width: min(760px, 100%); }
+    h1 {
+      margin: 0 0 8px;
+      text-align: center;
+      letter-spacing: 0.28em;
+      font-size: clamp(28px, 5vw, 46px);
+      text-shadow: 0 0 12px rgba(255, 225, 74, 0.45);
+    }
+    .sub {
+      text-align: center;
+      color: #8f93c9;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      margin-bottom: 12px;
+    }
+    .hud, .footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: flex-end;
+      margin: 8px 2px;
+    }
+    .stat span {
+      display: block;
+      color: #fff;
+      font-size: 12px;
+      letter-spacing: 0.14em;
+    }
+    .stat strong {
+      display: block;
+      font-size: 22px;
+      min-width: 4ch;
+    }
+    .stat.center { text-align: center; }
+    .stat.right { text-align: right; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #000;
+      border-radius: 8px;
+      box-shadow: 0 0 0 3px #2121de, 0 0 28px rgba(33, 33, 222, 0.45);
+    }
+    .life {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      margin-right: 5px;
+      background: conic-gradient(#ffe400 18deg 342deg, transparent 342deg 378deg);
+      border-radius: 50%;
+      vertical-align: middle;
+    }
+    .legend { color: #d7d8ef; font-size: 13px; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; }
+    .controls {
+      margin-top: 14px;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      color: #c9cbe8;
+      font-size: 13px;
+    }
+    button {
+      background: #111;
+      color: #ffe14a;
+      border: 2px solid #ffe14a;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: #ffe14a; color: #111; }
+    .pad { display: grid; grid-template-columns: repeat(3, 42px); gap: 6px; }
+    .pad button { padding: 8px 0; }
+    .pad .spacer { visibility: hidden; }
+    #link { color: #7d82b8; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="cabinet">
+    <h1>PAC-MAN</h1>
+    <div class="sub">PYTHON RULES ENGINE · ARROW KEYS MOVE · SPACE PAUSES</div>
+    <div class="hud">
+      <div class="stat"><span>1UP</span><strong id="score">0</strong></div>
+      <div class="stat center"><span>HIGH SCORE</span><strong id="high">0</strong></div>
+      <div class="stat right"><span>LEVEL</span><strong id="level">1</strong></div>
+    </div>
+    <canvas id="board" width="616" height="682"></canvas>
+    <div class="footer">
+      <div id="lives"></div>
+      <div class="legend" id="pellets">PELLETS 0</div>
+      <div id="link">connecting…</div>
+    </div>
+    <div class="controls">
+      <div>
+        <div class="legend">
+          <span class="dot" style="background:#ff2a2a"></span>Blinky
+          <span class="dot" style="background:#ffb8ff"></span>Pinky
+          <span class="dot" style="background:#00e5e5"></span>Inky
+          <span class="dot" style="background:#ffb851"></span>Clyde
+        </div>
+        <p>Arrows or WASD move. Space starts or pauses. R restarts. M mutes.</p>
+        <p>Eat the large pellets to turn the ghosts blue, then run them down.</p>
+      </div>
+      <div>
+        <div class="pad">
+          <span class="spacer"></span>
+          <button type="button" data-cmd="up">↑</button>
+          <span class="spacer"></span>
+          <button type="button" data-cmd="left">←</button>
+          <button type="button" data-cmd="down">↓</button>
+          <button type="button" data-cmd="right">→</button>
+        </div>
+        <div style="margin-top:8px">
+          <button type="button" data-cmd="space">Pause</button>
+          <button type="button" data-cmd="restart">New game</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const highEl = document.getElementById("high");
+    const levelEl = document.getElementById("level");
+    const livesEl = document.getElementById("lives");
+    const pelletsEl = document.getElementById("pellets");
+    const linkEl = document.getElementById("link");
+
+    let TILE = 22;
+    let rows = 31;
+    let cols = 28;
+    let curr = null;
+    let prev = null;
+    let stamp = 0;
+    let lastEvent = 0;
+    let primed = false;
+    let muted = false;
+    let audioCtx = null;
+    let wakaFlip = false;
+
+    const keys = {
+      ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+      w: "up", a: "left", s: "down", d: "right",
+      W: "up", A: "left", S: "down", D: "right"
+    };
+
+    function send(cmd) {
+      fetch("/cmd", { method: "POST", body: cmd }).catch(() => {});
+    }
+
+    function audio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      return audioCtx;
+    }
+
+    function beep(freq, dur, type = "square", gain = 0.03) {
+      if (muted) return;
+      const actx = audio();
+      const osc = actx.createOscillator();
+      const amp = actx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      amp.gain.value = gain;
+      osc.connect(amp);
+      amp.connect(actx.destination);
+      osc.start();
+      amp.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+      osc.stop(actx.currentTime + dur);
+    }
+
+    function playEvents(state) {
+      if (!primed) {
+        lastEvent = state.events.reduce((m, e) => Math.max(m, e.id), 0);
+        primed = true;
+        return;
+      }
+      for (const event of state.events) {
+        if (event.id <= lastEvent) continue;
+        lastEvent = event.id;
+        if (event.type === "waka") {
+          wakaFlip = !wakaFlip;
+          beep(wakaFlip ? 520 : 390, 0.05, "square", 0.02);
+        } else if (event.type === "power") {
+          beep(180, 0.18, "sawtooth", 0.04);
+        } else if (event.type === "eat") {
+          beep(880, 0.12, "square", 0.04);
+        } else if (event.type === "death") {
+          beep(440, 0.16, "sawtooth", 0.05);
+          setTimeout(() => beep(220, 0.28, "sawtooth", 0.05), 140);
+        } else if (event.type === "fruit" || event.type === "extra") {
+          beep(660, 0.08, "square", 0.04);
+          setTimeout(() => beep(880, 0.12, "square", 0.04), 90);
+        }
+      }
+    }
+
+    function layout(state) {
+      rows = state.maze.length;
+      cols = state.maze[0].length;
+      const maxW = Math.min(window.innerWidth - 36, 760);
+      const maxH = Math.max(280, window.innerHeight - 280);
+      TILE = Math.max(12, Math.floor(Math.min(maxW / cols, maxH / rows)));
+      const dpr = window.devicePixelRatio || 1;
+      canvas.style.width = cols * TILE + "px";
+      canvas.style.height = rows * TILE + "px";
+      canvas.width = Math.floor(cols * TILE * dpr);
+      canvas.height = Math.floor(rows * TILE * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function blocking(maze, c, r) {
+      if (r < 0 || r >= rows) return true;
+      if (c < 0 || c >= cols) return maze[r][0] === "#";
+      const ch = maze[r][c];
+      return ch === "#" || ch === "-";
+    }
+
+    function drawWalls(maze) {
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const [color, width, inset] of [["#1919a6", Math.max(4, TILE * 0.22), 3], ["#5a5aff", Math.max(1.5, TILE * 0.08), 3]]) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (blocking(maze, c, r)) continue;
+            const x = c * TILE;
+            const y = r * TILE;
+            if (blocking(maze, c, r - 1)) {
+              ctx.moveTo(x + inset, y + inset);
+              ctx.lineTo(x + TILE - inset, y + inset);
+            }
+            if (blocking(maze, c, r + 1)) {
+              ctx.moveTo(x + inset, y + TILE - inset);
+              ctx.lineTo(x + TILE - inset, y + TILE - inset);
+            }
+            if (blocking(maze, c - 1, r)) {
+              ctx.moveTo(x + inset, y + inset);
+              ctx.lineTo(x + inset, y + TILE - inset);
+            }
+            if (blocking(maze, c + 1, r)) {
+              ctx.moveTo(x + TILE - inset, y + inset);
+              ctx.lineTo(x + TILE - inset, y + TILE - inset);
+            }
+          }
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#ffb8de";
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (maze[r][c] === "-") {
+            ctx.fillRect(c * TILE + 1, r * TILE + TILE / 2 - 2, TILE - 2, 4);
+          }
+        }
+      }
+    }
+
+    function drawPellets(maze) {
+      const pulse = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 160));
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const ch = maze[r][c];
+          if (ch !== "." && ch !== "o") continue;
+          ctx.fillStyle = "#ffb897";
+          ctx.beginPath();
+          const radius = ch === "o" ? TILE * 0.3 * pulse : Math.max(1.6, TILE * 0.11);
+          ctx.arc(c * TILE + TILE / 2, r * TILE + TILE / 2, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    function drawPac(p, x, y) {
+      const cx = (x + 0.5) * TILE;
+      const cy = (y + 0.5) * TILE;
+      const radius = TILE * 0.46;
+      if (p.death != null) {
+        const left = 1 - p.death;
+        ctx.fillStyle = "#ffe400";
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(1, radius * left), 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
+      const mouth = p.moving ? 0.08 + 0.38 * Math.abs(Math.sin(performance.now() / 70)) : 0.06;
+      const ang = Math.atan2(p.dy, p.dx);
+      ctx.fillStyle = "#ffe400";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, ang + mouth, ang + Math.PI * 2 - mouth);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawGhost(g, x, y, fright) {
+      const px = x * TILE;
+      const py = y * TILE;
+      const s = TILE;
+      const eaten = g.mode === "eaten";
+      const frightened = g.mode === "frightened";
+      const flash = frightened && fright > 0 && fright < 2 && Math.floor(performance.now() / 140) % 2 === 0;
+      if (!eaten) {
+        ctx.fillStyle = frightened ? (flash ? "#ffffff" : "#2121de") : g.color;
+        ctx.beginPath();
+        ctx.arc(px + s / 2, py + s * 0.42, s * 0.36, Math.PI, 0);
+        ctx.lineTo(px + s * 0.86, py + s * 0.78);
+        const waves = 3;
+        const w = (s * 0.72) / waves;
+        for (let i = waves; i > 0; i--) {
+          const bx = px + s * 0.14 + i * w;
+          ctx.quadraticCurveTo(bx - w / 2, py + s * 0.62, bx - w, py + s * 0.78);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (!frightened || eaten) {
+        drawEye(px + s * 0.36, py + s * 0.42, g.dx, g.dy);
+        drawEye(px + s * 0.64, py + s * 0.42, g.dx, g.dy);
+      } else {
+        ctx.fillStyle = flash ? "#ff2a2a" : "#ffb8ff";
+        ctx.fillRect(px + s * 0.3, py + s * 0.38, s * 0.08, s * 0.1);
+        ctx.fillRect(px + s * 0.62, py + s * 0.38, s * 0.08, s * 0.1);
+        ctx.strokeStyle = flash ? "#ff2a2a" : "#ffb8ff";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(px + s * 0.28, py + s * 0.66);
+        for (let i = 0; i < 4; i++) ctx.lineTo(px + s * (0.38 + i * 0.1), py + s * (0.58 + (i % 2) * 0.1));
+        ctx.stroke();
+      }
+    }
+
+    function drawEye(x, y, dx, dy) {
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(x, y, TILE * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#1a1a8a";
+      ctx.beginPath();
+      ctx.arc(x + dx * TILE * 0.05, y + dy * TILE * 0.05, TILE * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawFruit(fruit) {
+      if (!fruit) return;
+      const x = (fruit.x + 0.5) * TILE;
+      const y = (fruit.y + 0.5) * TILE;
+      ctx.fillStyle = "#2f9e44";
+      ctx.fillRect(x - 1, y - TILE * 0.28, 2, TILE * 0.16);
+      ctx.fillStyle = "#e03131";
+      ctx.beginPath();
+      ctx.arc(x - TILE * 0.08, y, TILE * 0.12, 0, Math.PI * 2);
+      ctx.arc(x + TILE * 0.08, y + TILE * 0.02, TILE * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawStatus(state) {
+      if (!state.status) return;
+      ctx.fillStyle = "rgba(0,0,0,0.55)";
+      ctx.fillRect(0, TILE * 13.2, cols * TILE, TILE * 2.2);
+      ctx.fillStyle = state.phase === "gameover" ? "#ff4d4d" : "#ffe14a";
+      ctx.font = `700 ${Math.floor(TILE * 0.85)}px "Courier New", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(state.status, cols * TILE / 2, TILE * 14.3);
+    }
+
+    function drawPopups(popups) {
+      ctx.textAlign = "center";
+      ctx.font = `700 ${Math.floor(TILE * 0.55)}px "Courier New", monospace`;
+      for (const popup of popups) {
+        ctx.globalAlpha = Math.max(0, popup.life);
+        ctx.fillStyle = "#5ce1ff";
+        ctx.fillText(popup.text, (popup.x + 0.5) * TILE, (popup.y + 0.2) * TILE);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function lerpWrap(a, b, t) {
+      if (Math.abs(a - b) > 1.5) return b;
+      return a + (b - a) * t;
+    }
+
+    function frame() {
+      if (!curr) {
+        requestAnimationFrame(frame);
+        return;
+      }
+      const t = Math.min(1, (performance.now() - stamp) / 34);
+      const pac = {
+        ...curr.pacman,
+        x: lerpWrap(prev.pacman.x, curr.pacman.x, t),
+        y: lerpWrap(prev.pacman.y, curr.pacman.y, t)
+      };
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, cols * TILE, rows * TILE);
+      drawWalls(curr.maze);
+      drawPellets(curr.maze);
+      drawFruit(curr.fruit);
+      curr.ghosts.forEach((ghost, i) => {
+        const pg = prev.ghosts[i] || ghost;
+        drawGhost(ghost, lerpWrap(pg.x, ghost.x, t), lerpWrap(pg.y, ghost.y, t), curr.fright);
+      });
+      drawPac(pac, pac.x, pac.y);
+      drawPopups(curr.popups || []);
+      drawStatus(curr);
+      requestAnimationFrame(frame);
+    }
+
+    function onState(state) {
+      if (!curr || state.maze.length !== rows) layout(state);
+      prev = curr || state;
+      curr = state;
+      stamp = performance.now();
+      scoreEl.textContent = state.score;
+      highEl.textContent = state.high;
+      levelEl.textContent = state.level;
+      pelletsEl.textContent = "PELLETS " + state.pellets;
+      livesEl.innerHTML = Array.from({ length: Math.max(0, state.lives) }, () => '<i class="life"></i>').join("");
+      linkEl.textContent = "live";
+      playEvents(state);
+    }
+
+    function connect() {
+      const source = new EventSource("/events");
+      source.onmessage = (event) => onState(JSON.parse(event.data));
+      source.onerror = () => { linkEl.textContent = "reconnecting…"; };
+    }
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "m" || event.key === "M") {
+        muted = !muted;
+        return;
+      }
+      if (event.key === "r" || event.key === "R") {
+        event.preventDefault();
+        send("restart");
+        return;
+      }
+      if (event.key === " ") {
+        event.preventDefault();
+        send("space");
+        return;
+      }
+      const cmd = keys[event.key];
+      if (cmd) {
+        event.preventDefault();
+        send(cmd);
+      }
+    });
+
+    document.querySelectorAll("[data-cmd]").forEach((button) => {
+      button.addEventListener("click", () => send(button.dataset.cmd));
+    });
+    window.addEventListener("resize", () => { if (curr) layout(curr); });
+    connect();
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
